@@ -57,6 +57,34 @@
       "ref": "README.md | src/Program.cs --check-idle | idle-pack",
       "title": "Память двух сборок в режиме паузы",
       "visibility": "project"
+    },
+    {
+      "date": "2026-12-29",
+      "fact": "Планы rust-v1 и rust-rebuild. У Rust при имитации набора 11,52 МиБ рабочего набора против 56,92 у Lite и 124,37 у автономной C#. Все базы совпали с ожидаемыми числами.",
+      "id": "rust-summary",
+      "kind": "finding",
+      "limits": "Один ПК, не проверена физическая клавиатура. Отличаются UI и среда исполнения.",
+      "meaning": "Порог 15 МиБ пройден. Rust полезен для компактной утилиты в трее, WinForms проще в сопровождении.",
+      "method": "windows-memory",
+      "next": "Проверить реальные раскладки, сон, DPI, управление с клавиатуры до замены основной версии.",
+      "outcome": "positive",
+      "ref": "bench/REPORT.md | bench/results.json | https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex",
+      "title": "Сравнение Rust Win32 и C# Lite",
+      "visibility": "project"
+    },
+    {
+      "date": "2026-12-29",
+      "fact": "После сравнения rust-rebuild владелец выбрал Rust. Проект Cargo перенесён в корень. Чистая сборка, пять тестов, предпросмотр и две проверки SQLite прошли. При синтетическом наборе сохранены 54 печатных действия, 6 правок и 11 800 мс активного времени.",
+      "id": "rust-main",
+      "kind": "finding",
+      "limits": "Реальный ввод и мониторы с разным масштабом пока не проверялись. Данные предыдущего приложения отдельно.",
+      "meaning": "Поддерживается один проект на Rust. Ссылки в прежних записях на файлы .cs относятся к тегу v0.1.0, а bench — к локальному эксперименту 44eff3e. Для запуска используется README в корне.",
+      "method": "windows-memory",
+      "next": "Проверить физические клавиатуры, переходы между мониторами и поведение после сна.",
+      "outcome": "decision",
+      "ref": "Cargo.toml | src/main.rs | README.md | rust-summary",
+      "title": "Rust выбран единственной реализацией в main",
+      "visibility": "project"
     }
   ]
 }

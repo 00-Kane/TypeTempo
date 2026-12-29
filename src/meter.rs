@@ -1,0 +1,182 @@
+use std::collections::{BTreeMap, BTreeSet};
+use time::Date;
+pub type Key = (i32, u8);
+pub fn date(day: i32) -> Date {
+    Date::from_julian_day(day + 1721426).unwrap()
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub struct Total {
+    pub printed: i64,
+    pub edits: i64,
+    pub timed: i64,
+    pub ms: i64,
+}
+impl std::ops::AddAssign for Total {
+    fn add_assign(&mut self, b: Self) {
+        self.printed += b.printed;
+        self.edits += b.edits;
+        self.timed += b.timed;
+        self.ms += b.ms;
+    }
+}
+impl Total {
+    pub fn rate(self, wpm: bool) -> Option<f64> {
+        (self.ms >= 3000)
+            .then(|| self.timed as f64 * if wpm { 12000. } else { 60000. } / self.ms as f64)
+    }
+    pub fn speed(self, wpm: bool) -> String {
+        self.rate(wpm)
+            .map(|x| format!("{x:.0}"))
+            .unwrap_or("—".into())
+    }
+    pub fn duration(self) -> String {
+        format!(
+            "{}:{:02}:{:02}",
+            self.ms / 3600000,
+            self.ms / 60000 % 60,
+            self.ms / 1000 % 60
+        )
+    }
+    pub fn corrections(self) -> String {
+        if self.printed + self.edits == 0 {
+            "—".into()
+        } else {
+            format!(
+                "{:.1}%",
+                100. * self.edits as f64 / (self.printed + self.edits) as f64
+            )
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Meter {
+    pub days: BTreeMap<Key, Total>,
+    pub dirty: BTreeSet<Key>,
+    seconds: BTreeMap<u64, Total>,
+    prev: Option<(Key, u64)>,
+}
+impl Meter {
+    pub fn reset(&mut self) {
+        self.seconds.clear();
+        self.prev = None;
+    }
+    pub fn record(&mut self, k: Key, now: u64, edit: bool) {
+        if self.prev.is_some_and(|(key, _)| key.0 != k.0) {
+            self.reset();
+        }
+        let ms = self
+            .prev
+            .filter(|(key, _)| *key == k)
+            .map(|(_, s)| now.saturating_sub(s))
+            .filter(|&n| n <= 3000)
+            .unwrap_or(0);
+        self.prev = Some((k, now));
+        let add = Total {
+            printed: (!edit) as i64,
+            edits: edit as i64,
+            timed: (!edit && ms > 0) as i64,
+            ms: ms as i64,
+        };
+        *self.days.entry(k).or_default() += add;
+        self.dirty.insert(k);
+        let sec = now / 1000;
+        *self.seconds.entry(sec).or_default() += add;
+        while self
+            .seconds
+            .first_key_value()
+            .is_some_and(|(&s, _)| s + 60 <= sec)
+        {
+            self.seconds.pop_first();
+        }
+    }
+    pub fn recent(&self, now: u64, len: u64) -> Total {
+        let mut t = Total::default();
+        for (&s, &v) in &self.seconds {
+            if s + len > now / 1000 {
+                t += v;
+            }
+        }
+        t
+    }
+    pub fn day(&self, d: i32, lang: u8) -> Total {
+        let mut t = Total::default();
+        for (&(_, l), &v) in self.days.range((d, 0)..=(d, 2)) {
+            if lang == 3 || lang == l {
+                t += v;
+            }
+        }
+        t
+    }
+}
+
+// Only current physical state for suppressing repeat events. Never decode characters.
+pub struct Held(pub [bool; 256]);
+impl Held {
+    pub fn accept(&mut self, key: usize, up: bool, num: bool) -> Option<bool> {
+        if key >= 255 || key == 0 {
+            return None;
+        }
+        let repeat = std::mem::replace(&mut self.0[key], !up);
+        if up
+            || repeat
+            || [17, 18, 91, 92, 162, 163, 164, 165]
+                .into_iter()
+                .any(|i| self.0[i])
+        {
+            return None;
+        }
+        match key {
+            8 | 46 => Some(true),
+            32 | 48..=57 | 65..=90 | 106..=111 | 186..=192 | 219..=223 | 226 => Some(false),
+            96..=105 if num => Some(false),
+            _ => None,
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bursts() {
+        let mut m = Meter::default();
+        for i in 0..=20 {
+            m.record((1, 0), i * 200, false);
+        }
+        let t = m.day(1, 3);
+        assert_eq!(t.speed(false), "300");
+        assert_eq!(t.speed(true), "60");
+        m.record((1, 0), 8000, false);
+        m.record((1, 0), 8500, true);
+        assert_eq!(
+            m.day(1, 3),
+            Total {
+                printed: 22,
+                edits: 1,
+                timed: 20,
+                ms: 4500
+            }
+        );
+        m.record((1, 1), 8900, false);
+        assert_eq!(m.day(1, 1).rate(false), None);
+        assert_eq!(m.recent(19000, 10), Total::default());
+        assert_eq!(m.recent(19000, 60).printed, 23);
+        m.reset();
+        m.record((1, 1), 9100, false);
+        assert_eq!(m.day(1, 3).ms, 4500);
+        m.record((2, 1), 9500, false);
+        assert_eq!(m.recent(9600, 60).printed, 1);
+        assert_eq!(date(0).to_string(), "0001-01-01");
+    }
+    #[test]
+    fn filters() {
+        let mut h = Held([false; 256]);
+        assert_eq!(h.accept(65, false, true), Some(false));
+        assert_eq!(h.accept(65, false, true), None);
+        h.accept(17, false, true);
+        assert_eq!(h.accept(86, false, true), None);
+        h.accept(17, true, true);
+        assert_eq!(h.accept(8, false, true), Some(true));
+    }
+}
