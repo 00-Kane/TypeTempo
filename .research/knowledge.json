@@ -1,0 +1,62 @@
+{
+  "format": "research-lab/knowledge-1",
+  "project": "typetempo",
+  "findings": [
+    {
+      "date": "2026-12-29",
+      "fact": "Хук UserPromptSubmit получает готовый запрос. Windows Raw Input позволяет получать события клавиатуры в фоне. В приложении события сводятся к счётчикам и интервалам без преобразования в текст.",
+      "id": "desktop-metrics",
+      "kind": "finding",
+      "limits": "Нажатия в играх и полях пароля тоже могут учитываться. Раскладка определяется по активному потоку.",
+      "meaning": "Контекст чата и сеть не нужны. Пауза отменяет регистрацию устройств.",
+      "method": "typing-rate",
+      "next": "Сравнить с ручным набором в RU и EN на отдельных клавиатурах.",
+      "outcome": "decision",
+      "ref": "https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input | https://learn.chatgpt.com/docs/hooks | src/InputCounter.cs",
+      "title": "Системный подсчёт вне чата",
+      "visibility": "project"
+    },
+    {
+      "date": "2026-12-29",
+      "fact": "Microsoft рекомендует избегать частых изменений значка поверх кнопки приложения. Cadence показывает пример плавающего окна. TypeTrace отделяет интервалы набора от пауз.",
+      "id": "widget-placement",
+      "kind": "finding",
+      "limits": "Место на панели задач не резервируется. Сторонние программы изучены по описанию авторов.",
+      "meaning": "Выбраны перемещаемое окно и отдельный значок в трее. Интервал обновления независим от размера окна измерения.",
+      "method": "desktop-widget",
+      "next": "Проверить расположение при смене мониторов и масштаба.",
+      "outcome": "decision",
+      "ref": "https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setoverlayicon | https://github.com/pushpiyush/Cadence | https://github.com/rasu1654/typetrace",
+      "title": "Плавающий виджет около панели задач",
+      "visibility": "project"
+    },
+    {
+      "date": "2026-12-29",
+      "fact": "При 21 нажатии с интервалом 200 мс получено 300 зн/мин. Пауза 4 с исключена. Проверены восстановление из SQLite, смена дня, фильтрация повторов, выбор графика и раскрытие таблицы. На тестовом изображении пропущенный день не соединяет участки линии.",
+      "id": "offline-checks",
+      "kind": "finding",
+      "limits": "Синтетические примеры и отрисовка вне экрана. Точность физического ввода не измерена.",
+      "meaning": "Для скорости считаются интервалы между соседними действиями внутри серии. Первый знак входит только в общий объём.",
+      "method": "typing-rate",
+      "next": "Проверить ручной ввод, переключение раскладок и перемещение поверх панели на Windows.",
+      "outcome": "positive",
+      "ref": "tests/Program.cs | src/Meter.cs | docs/line.png",
+      "title": "Проверка скорости и двух видов диаграммы",
+      "visibility": "project"
+    },
+    {
+      "date": "2026-12-29",
+      "fact": "План idle-pack. Среднее WorkingSet64 на десяти отсчётах с шагом в секунду после 3 секунд прогрева составило 117,54 МиБ для автономной сжатой сборки и 50,49 МиБ для Lite. Средние PrivateMemorySize64 составили 50,69 и 11,37 МиБ.",
+      "id": "runtime-pilot",
+      "kind": "finding",
+      "limits": "Параллельный запуск на одном ПК с пустой базой, виджет скрыт, ввод отключён. Изменились способ публикации и патч среды. Сравнения с Rust нет.",
+      "meaning": "В этом запуске Lite с установленной средой сэкономила 67,05 МиБ рабочего набора.",
+      "method": "windows-memory",
+      "next": "Повторить под обычной нагрузкой при необходимости.",
+      "outcome": "positive",
+      "ref": "README.md | src/Program.cs --check-idle | idle-pack",
+      "title": "Память двух сборок в режиме паузы",
+      "visibility": "project"
+    }
+  ]
+}
