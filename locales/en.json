@@ -23,9 +23,10 @@
     "Live speed · 10 s",
     "Last minute",
     "Daily average",
-    "Icon only",
-    "Hide widget"
+    "Icon only"
   ],
+  "hide_widget": "Hide widget",
+  "show_widget": "Show widget",
   "refresh": "Refresh interval",
   "standard": "Default",
   "seconds": "s",

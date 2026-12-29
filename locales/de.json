@@ -23,9 +23,10 @@
     "Live-Tempo · 10 s",
     "Letzte Minute",
     "Tagesdurchschnitt",
-    "Nur Symbol",
-    "Widget ausblenden"
+    "Nur Symbol"
   ],
+  "hide_widget": "Widget ausblenden",
+  "show_widget": "Widget anzeigen",
   "refresh": "Aktualisierungsintervall",
   "standard": "Standard",
   "seconds": "s",

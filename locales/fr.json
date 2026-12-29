@@ -23,9 +23,10 @@
     "Vitesse en direct · 10 s",
     "Dernière minute",
     "Moyenne du jour",
-    "Icône seule",
-    "Masquer le widget"
+    "Icône seule"
   ],
+  "hide_widget": "Masquer le widget",
+  "show_widget": "Afficher le widget",
   "refresh": "Intervalle d’actualisation",
   "standard": "Par défaut",
   "seconds": "s",

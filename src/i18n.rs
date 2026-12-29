@@ -128,7 +128,9 @@ pub struct Labels<'a> {
     pub resume: &'a str,
     pub widget: &'a str,
     #[serde(borrow)]
-    pub modes: [&'a str; 5],
+    pub modes: [&'a str; 4],
+    pub hide_widget: &'a str,
+    pub show_widget: &'a str,
     pub refresh: &'a str,
     pub standard: &'a str,
     pub seconds: &'a str,

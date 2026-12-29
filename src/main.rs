@@ -66,6 +66,7 @@ fn today() -> i32 {
 struct Options {
     language: Option<Language>,
     mode: usize,
+    hidden: bool,
     interval: u64,
     paused: bool,
     wpm: bool,
@@ -78,6 +79,7 @@ impl Default for Options {
         Self {
             language: None,
             mode: 1,
+            hidden: false,
             interval: 0,
             paused: false,
             wpm: false,
@@ -88,6 +90,16 @@ impl Default for Options {
     }
 }
 impl Options {
+    fn from_settings(bytes: &[u8]) -> Result<Self, String> {
+        let mut opt: Self =
+            serde_json::from_slice(bytes).map_err(|_| ui().settings_error.to_owned())?;
+        // Older builds stored "hidden" as a fifth display mode.
+        if opt.mode == 4 {
+            opt.mode = Self::default().mode;
+            opt.hidden = true;
+        }
+        Ok(opt)
+    }
     fn delay(&self) -> u64 {
         if self.interval != 0 {
             self.interval.min(300)
@@ -287,7 +299,7 @@ impl App {
             return Err(e);
         }
         self.save()?;
-        if self.run == Run::Normal && self.opt.mode != 4 {
+        if self.run == Run::Normal && !self.opt.hidden {
             self.place_widget();
             ShowWindow(self.widget, SW_SHOWNOACTIVATE);
         } else {
@@ -303,6 +315,7 @@ impl App {
     }
     unsafe fn timer(&mut self) -> Result<(), String> {
         if self.run == Run::Normal {
+            self.check_taskbar_overlap();
             return self.tick(GetTickCount64());
         }
         while self.step < 60 && self.start.elapsed().as_millis() >= ((self.step + 1) * 200) as u128
@@ -371,15 +384,15 @@ unsafe fn launch(run: Run) -> Result<(), String> {
             return Err("Stale fixture".into());
         }
         Options {
-            mode: if run == Run::Idle { 4 } else { 0 },
+            mode: 0,
+            hidden: run == Run::Idle,
             paused: run == Run::Idle,
             ..Default::default()
         }
     } else if first {
         Options::default()
     } else {
-        serde_json::from_slice(&fs::read(settings).map_err(|_| ui().settings_error.to_owned())?)
-            .map_err(|_| ui().settings_error.to_owned())?
+        Options::from_settings(&fs::read(settings).map_err(|_| ui().settings_error.to_owned())?)?
     };
     i18n::select(opt.language);
     let mut meter = Meter::default();

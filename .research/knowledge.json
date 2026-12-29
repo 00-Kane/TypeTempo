@@ -99,6 +99,20 @@
       "ref": "src/i18n.rs | https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserdefaultuilanguage | https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-drawtextw",
       "title": "Язык интерфейса Windows и направление текста",
       "visibility": "project"
+    },
+    {
+      "date": "2026-12-29",
+      "fact": "У видимого окна с WS_EX_TOPMOST проверка WindowFromPoint по центру вернула Shell_TrayWnd. После SetWindowPos с HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE и SWP_NOSIZE точка снова принадлежала TypeTempo. При повторном помещении окна под панель задач таймер восстановил его. Щелчок вне меню закрыл меню без изменения настроек или положения.",
+      "id": "taskbar-overlap",
+      "kind": "finding",
+      "limits": "Проверено на основной панели Windows. Класс дополнительной панели учтён, но на втором экране проверка не проводилась.",
+      "meaning": "Разделить видимость и режим. При отмене меню и по секундному таймеру поднимать видимый виджет только при перекрытии панелью задач. Не перехватывать фокус.",
+      "method": "desktop-widget",
+      "next": "Проверить на нескольких мониторах и с автоскрытием панели.",
+      "outcome": "decision",
+      "ref": "src/desktop.rs | https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-trackpopupmenu | https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos",
+      "title": "Панель задач иногда перекрывает видимый виджет после щелчка",
+      "visibility": "project"
     }
   ]
 }

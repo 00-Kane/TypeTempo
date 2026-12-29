@@ -23,9 +23,10 @@
     "Velocidad en vivo · 10 s",
     "Último minuto",
     "Media diaria",
-    "Solo icono",
-    "Ocultar widget"
+    "Solo icono"
   ],
+  "hide_widget": "Ocultar widget",
+  "show_widget": "Mostrar widget",
   "refresh": "Intervalo de actualización",
   "standard": "Predeterminado",
   "seconds": "s",

@@ -76,7 +76,88 @@ unsafe fn autorun(toggle: bool) -> Result<bool, String> {
     }
     Ok(enabled)
 }
+const TOGGLE_WIDGET: usize = 9;
+const RESET_WIDGET: usize = 5;
+
+impl Options {
+    unsafe fn widget_commands(&self, menu: HMENU) {
+        let t = ui();
+        item(
+            menu,
+            TOGGLE_WIDGET,
+            if self.hidden {
+                t.show_widget
+            } else {
+                t.hide_widget
+            },
+            false,
+        );
+        SetMenuDefaultItem(menu, TOGGLE_WIDGET as u32, 0);
+        item(menu, RESET_WIDGET, &format!("↩  {}", t.reset), false);
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    }
+
+    fn widget_action(&mut self, action: usize) -> bool {
+        match action {
+            TOGGLE_WIDGET => self.hidden = !self.hidden,
+            RESET_WIDGET => {
+                self.hidden = false;
+                self.pos = None;
+            }
+            id @ 10..=13 => {
+                self.mode = id - 10;
+                self.interval = 0;
+                self.hidden = false;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 impl App {
+    // Explorer can put its own topmost taskbar above the widget after a click.
+    // Only repair that overlap. Leave other foreground windows and menus alone.
+    pub unsafe fn check_taskbar_overlap(&self) {
+        if self.opt.hidden || self.drag.is_some() || IsWindowVisible(self.widget) == 0 {
+            return;
+        }
+        let mut r = zeroed();
+        if GetWindowRect(self.widget, &mut r) == 0 {
+            return;
+        }
+        let hit = WindowFromPoint(POINT {
+            x: (r.left + r.right) / 2,
+            y: (r.top + r.bottom) / 2,
+        });
+        if hit == self.widget || hit.is_null() {
+            return;
+        }
+        let mut name = [0u16; 64];
+        let n = GetClassNameW(
+            GetAncestor(hit, GA_ROOT),
+            name.as_mut_ptr(),
+            name.len() as i32,
+        );
+        let class = &name[..n as usize];
+        if class.iter().copied().eq("Shell_TrayWnd".encode_utf16())
+            || class
+                .iter()
+                .copied()
+                .eq("Shell_SecondaryTrayWnd".encode_utf16())
+        {
+            SetWindowPos(
+                self.widget,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     pub unsafe fn place_widget(&self) {
         let (w, h) = self.dim(false);
         let r = work();
@@ -191,6 +272,7 @@ impl App {
     unsafe fn menu(&mut self, h: HWND) -> Result<(), String> {
         let m = CreatePopupMenu();
         let t = ui();
+        self.opt.widget_commands(m);
         item(m, 1, t.open, false);
         item(
             m,
@@ -215,7 +297,6 @@ impl App {
         AppendMenuW(m, MF_POPUP, intervals as usize, wide(t.refresh).as_ptr());
         item(m, 3, t.words, self.opt.wpm);
         item(m, 4, t.color, self.opt.colors);
-        item(m, 5, t.reset, false);
         item(m, 6, t.autorun, autorun(false)?);
         let languages = CreatePopupMenu();
         item(languages, 500, t.automatic, self.opt.language.is_none());
@@ -225,17 +306,19 @@ impl App {
         AppendMenuW(m, MF_POPUP, languages as usize, wide(t.language).as_ptr());
         item(m, 7, t.clear, false);
         item(m, 8, t.exit, false);
-        match popup(h, m) {
+        let action = popup(h, m);
+        if action == 0 {
+            self.check_taskbar_overlap();
+            return Ok(());
+        }
+        if self.opt.widget_action(action) {
+            return self.apply();
+        }
+        match action {
             1 => self.show_board(),
             2 => self.opt.paused = !self.opt.paused,
             3 => self.opt.wpm = !self.opt.wpm,
             4 => self.opt.colors = !self.opt.colors,
-            5 => {
-                self.opt.pos = None;
-                if self.opt.mode == 4 {
-                    self.opt.mode = 1;
-                }
-            }
             6 => {
                 autorun(true)?;
             }
@@ -245,10 +328,6 @@ impl App {
                 }
             }
             8 => PostQuitMessage(0),
-            id @ 10..=14 => {
-                self.opt.mode = id - 10;
-                self.opt.interval = 0;
-            }
             id @ 100..=400 => self.opt.interval = (id - 100) as u64,
             500 => self.set_language(None),
             id @ 501..=507 => self.set_language(Some(i18n::LANGUAGES[id - 501].0)),
@@ -447,6 +526,68 @@ mod tests {
         assert_eq!(restored.delay(), 10);
         assert_eq!(restored.language, Some(Language::Fr));
         assert!(restored.line_chart && restored.paused);
+    }
+
+    #[test]
+    fn widget_visibility_is_independent_of_mode_and_position() {
+        let mut opt = Options::from_settings(br#"{"mode":4,"pos":[20,50]}"#).unwrap();
+        assert!(opt.hidden);
+        assert_eq!(opt.mode, 1);
+        assert!(!opt.widget_action(0));
+        assert!(opt.hidden);
+        assert!(opt.widget_action(TOGGLE_WIDGET));
+        assert!(!opt.hidden);
+        for mode in 0..=3 {
+            assert!(opt.widget_action(10 + mode));
+            opt.interval = 30;
+            assert!(!opt.widget_action(0)); // cancel the popup
+            assert!(!opt.hidden);
+            assert!(opt.widget_action(TOGGLE_WIDGET));
+            opt = Options::from_settings(&serde_json::to_vec(&opt).unwrap()).unwrap();
+            assert!(opt.hidden);
+            assert!(opt.widget_action(TOGGLE_WIDGET));
+            assert!(!opt.hidden);
+            assert_eq!(
+                (opt.mode, opt.interval, opt.pos),
+                (mode, 30, Some((20, 50)))
+            );
+        }
+        opt.widget_action(TOGGLE_WIDGET);
+        opt.widget_action(RESET_WIDGET);
+        assert!(!opt.hidden && opt.pos.is_none());
+    }
+
+    #[test]
+    fn widget_commands_lead_the_menu_in_all_languages() {
+        unsafe {
+            for (language, _) in i18n::LANGUAGES {
+                i18n::select(Some(language));
+                for hidden in [false, true] {
+                    let menu = CreatePopupMenu();
+                    Options {
+                        hidden,
+                        ..Default::default()
+                    }
+                    .widget_commands(menu);
+                    assert_eq!(GetMenuItemID(menu, 0), TOGGLE_WIDGET as u32);
+                    assert_eq!(GetMenuDefaultItem(menu, 0, 0), TOGGLE_WIDGET as u32);
+                    assert_eq!(GetMenuItemID(menu, 1), RESET_WIDGET as u32);
+                    assert_ne!(GetMenuState(menu, 2, MF_BYPOSITION) & MF_SEPARATOR, 0);
+                    let mut text = [0; 80];
+                    let n = GetMenuStringW(menu, 0, text.as_mut_ptr(), 80, MF_BYPOSITION);
+                    assert_eq!(
+                        String::from_utf16_lossy(&text[..n as usize]),
+                        if hidden {
+                            ui().show_widget
+                        } else {
+                            ui().hide_widget
+                        }
+                    );
+                    DestroyMenu(menu);
+                }
+            }
+            i18n::select(None);
+        }
     }
 
     #[test]
