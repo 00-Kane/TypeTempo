@@ -461,7 +461,7 @@ mod tests {
                 next_draw: 0,
                 next_save: 0,
                 day: today(),
-                current: Total::default(),
+                current: Reading::default(),
                 lang: 3,
                 period: 0,
                 expanded: false,

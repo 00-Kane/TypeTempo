@@ -50,12 +50,22 @@ impl Total {
     }
 }
 
+const WINDOWS: [u64; 2] = [10, 60];
+
+#[derive(Default)]
+pub struct Reading {
+    pub total: Total,
+    pub active: bool,
+}
+
 #[derive(Default)]
 pub struct Meter {
     pub days: BTreeMap<Key, Total>,
     pub dirty: BTreeSet<Key>,
     seconds: BTreeMap<u64, Total>,
     prev: Option<(Key, u64)>,
+    // Display only. Never feed a held reading back into time or daily totals.
+    last_valid: [Total; WINDOWS.len()],
 }
 impl Meter {
     pub fn reset(&mut self) {
@@ -90,8 +100,32 @@ impl Meter {
         {
             self.seconds.pop_first();
         }
+        // Sample at the last keystroke, so time alone cannot change the rate.
+        // A display interval may be longer than the measurement window.
+        for (i, len) in WINDOWS.into_iter().enumerate() {
+            let sample = self.recent(now, len);
+            if sample.timed > 0 && sample.rate(false).is_some() {
+                self.last_valid[i] = sample;
+            }
+        }
     }
-    pub fn recent(&self, now: u64, len: u64) -> Total {
+
+    pub fn reading(&self, mode: usize, now: u64, day: i32) -> Reading {
+        if let Some(&len) = WINDOWS.get(mode) {
+            Reading {
+                total: self.last_valid[mode],
+                active: self.recent(now, len).printed > 0,
+            }
+        } else {
+            let total = self.day(day, 3);
+            Reading {
+                total,
+                active: total.printed > 0,
+            }
+        }
+    }
+
+    fn recent(&self, now: u64, len: u64) -> Total {
         let mut t = Total::default();
         for (&s, &v) in &self.seconds {
             if s + len > now / 1000 {
@@ -169,6 +203,50 @@ mod tests {
         assert_eq!(m.recent(9600, 60).printed, 1);
         assert_eq!(date(0).to_string(), "0001-01-01");
     }
+    #[test]
+    fn widget_holds_last_rate_until_another_valid_sample() {
+        let mut m = Meter::default();
+        for i in 0..=20 {
+            m.record((1, 0), i * 200, false);
+        }
+        let day = m.day(1, 3);
+        for mode in 0..=1 {
+            assert_eq!(m.reading(mode, 4000, 1).total.speed(false), "300");
+            let idle = m.reading(mode, 300_000, 1);
+            assert!(!idle.active);
+            assert_eq!(idle.total.speed(false), "300");
+            assert_eq!(idle.total.speed(true), "60");
+        }
+        assert_eq!(day, m.day(1, 3));
+        m.record((1, 0), 301_000, false);
+        assert_eq!(m.reading(1, 301_000, 1).total.speed(false), "300");
+        for i in 1..=10 {
+            m.record((1, 0), 301_000 + i * 300, false);
+        }
+        for mode in 0..=1 {
+            assert_eq!(m.reading(mode, 304_000, 1).total.speed(false), "200");
+        }
+        assert_eq!(m.day(1, 3).ms, 7000);
+    }
+
+    #[test]
+    fn widget_keeps_separate_windows_without_reusing_yesterdays_daily_average() {
+        let mut m = Meter::default();
+        assert_eq!(m.reading(1, 0, 1).total.speed(false), "—");
+        for i in 0..=20 {
+            m.record((1, 0), i * 200, false);
+        }
+        for i in 0..=10 {
+            m.record((1, 0), 20_000 + i * 300, false);
+        }
+        // Neither window was drawn before the first long idle period.
+        assert_eq!(m.reading(0, 120_000, 1).total.speed(false), "200");
+        assert_eq!(m.reading(1, 120_000, 1).total.speed(false), "257");
+        m.reset();
+        assert_eq!(m.reading(1, 121_000, 2).total.speed(false), "257");
+        assert_eq!(m.reading(2, 121_000, 2).total.speed(false), "—");
+    }
+
     #[test]
     fn filters() {
         let mut h = Held([false; 256]);

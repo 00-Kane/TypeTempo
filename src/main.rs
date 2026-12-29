@@ -3,7 +3,7 @@ mod desktop;
 mod meter;
 mod paint;
 mod store;
-use meter::{Held, Meter, Total};
+use meter::{Held, Meter, Reading, Total};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -112,7 +112,7 @@ struct App {
     next_draw: u64,
     next_save: u64,
     day: i32,
-    current: Total,
+    current: Reading,
     lang: u8,
     period: usize,
     expanded: bool,
@@ -260,11 +260,7 @@ impl App {
         }
         if now >= self.next_draw {
             self.next_draw = now + 1000 * self.opt.delay();
-            self.current = match self.opt.mode {
-                0 => self.meter.recent(now, 10),
-                1 => self.meter.recent(now, 60),
-                _ => self.meter.day(self.day, 3),
-            };
+            self.current = self.meter.reading(self.opt.mode, now, self.day);
             if !self.notify(NIM_MODIFY) {
                 self.notify(NIM_ADD);
             }
@@ -437,7 +433,7 @@ unsafe fn launch(run: Run) -> Result<(), String> {
         next_draw: 0,
         next_save: 0,
         day: today(),
-        current: Total::default(),
+        current: Reading::default(),
         lang: 3,
         period: 0,
         expanded: false,

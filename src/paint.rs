@@ -87,7 +87,7 @@ impl Canvas {
     unsafe fn widget(&self, app: &App) {
         let o = &app.opt;
         self.rect(0, 0, 116, 32, INK);
-        let color = if o.colors && !o.paused && (app.current.printed > 0 || o.mode == 3) {
+        let color = if o.colors && !o.paused && (app.current.active || o.mode == 3) {
             0xbde454
         } else {
             0xdddddd
@@ -105,7 +105,16 @@ impl Canvas {
             if o.paused {
                 self.text(26, 0, 78, 32, "Пауза", 16, WHITE, true)
             } else {
-                self.text(25, 0, 43, 32, &app.current.speed(o.wpm), 16, WHITE, true);
+                self.text(
+                    25,
+                    0,
+                    43,
+                    32,
+                    &app.current.total.speed(o.wpm),
+                    16,
+                    WHITE,
+                    true,
+                );
                 self.text(67, 0, 45, 32, app.unit(), 11, WHITE, false);
             }
         }
