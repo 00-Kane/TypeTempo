@@ -21,7 +21,16 @@ unsafe fn item(menu: HMENU, id: usize, label: &str, checked: bool) {
 unsafe fn popup(h: HWND, m: HMENU) -> usize {
     let p = cursor();
     SetForegroundWindow(h);
-    let action = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, null());
+    let rtl = if i18n::rtl() { TPM_LAYOUTRTL } else { 0 };
+    let action = TrackPopupMenu(
+        m,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | rtl,
+        p.x,
+        p.y,
+        0,
+        h,
+        null(),
+    );
     DestroyMenu(m);
     PostMessageW(h, WM_NULL, 0, 0);
     action as usize
@@ -62,7 +71,7 @@ unsafe fn autorun(toggle: bool) -> Result<bool, String> {
             )
         };
         if result != 0 {
-            return Err("Ошибка настройки автозапуска".into());
+            return Err(ui().autorun_error.into());
         }
     }
     Ok(enabled)
@@ -90,7 +99,7 @@ impl App {
             self.dashboard = CreateWindowExW(
                 0,
                 wide("TypeTempoNative").as_ptr(),
-                wide("TypeTempo · Журнал печати").as_ptr(),
+                wide(&format!("TypeTempo · {}", ui().title)).as_ptr(),
                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 0,
                 0,
@@ -139,8 +148,10 @@ impl App {
         );
     }
     fn csv(&self) -> String {
-        let mut csv = String::from(
-            "\u{feff}Дата;Знаков в минуту;WPM;Знаков;Активное время;Правок;Доля правок\r\n",
+        let t = ui();
+        let mut csv = format!(
+            "\u{feff}{};{};WPM;{};{};{};{}\r\n",
+            t.date, t.cpm_long, t.characters, t.duration, t.edits, t.ratio
         );
         for (d, t) in self.series() {
             csv += &format!(
@@ -151,7 +162,7 @@ impl App {
                 t.printed,
                 t.duration(),
                 t.edits,
-                t.corrections().replace('.', ",")
+                i18n::percentage(t.corrections())
             );
         }
         csv
@@ -179,52 +190,41 @@ impl App {
     }
     unsafe fn menu(&mut self, h: HWND) -> Result<(), String> {
         let m = CreatePopupMenu();
-        item(m, 1, "Открыть журнал", false);
+        let t = ui();
+        item(m, 1, t.open, false);
         item(
             m,
             2,
-            if self.opt.paused {
-                "Продолжить подсчёт"
-            } else {
-                "Пауза"
-            },
+            if self.opt.paused { t.resume } else { t.pause },
             false,
         );
         let modes = CreatePopupMenu();
-        for (i, name) in [
-            "Текущая скорость · 10 с",
-            "Средняя за минуту",
-            "Средняя за день",
-            "Только значок",
-            "Скрыть виджет",
-        ]
-        .iter()
-        .enumerate()
-        {
+        for (i, name) in t.modes.iter().enumerate() {
             item(modes, 10 + i, name, i == self.opt.mode);
         }
-        AppendMenuW(m, MF_POPUP, modes as usize, wide("Виджет").as_ptr());
+        AppendMenuW(m, MF_POPUP, modes as usize, wide(t.widget).as_ptr());
         let intervals = CreatePopupMenu();
         for s in [0, 1, 5, 10, 30, 60, 120, 300] {
             let name = if s == 0 {
-                "По умолчанию".into()
+                t.standard.into()
             } else {
-                format!("Раз в {s} с")
+                format!("{s} {}", t.seconds)
             };
             item(intervals, 100 + s, &name, s as u64 == self.opt.interval);
         }
-        AppendMenuW(
-            m,
-            MF_POPUP,
-            intervals as usize,
-            wide("Обновлять показания").as_ptr(),
-        );
-        item(m, 3, "Слова в минуту (WPM)", self.opt.wpm);
-        item(m, 4, "Цветной индикатор", self.opt.colors);
-        item(m, 5, "Вернуть виджет к панели задач", false);
-        item(m, 6, "Запускать при входе в Windows", autorun(false)?);
-        item(m, 7, "Очистить журнал…", false);
-        item(m, 8, "Выход", false);
+        AppendMenuW(m, MF_POPUP, intervals as usize, wide(t.refresh).as_ptr());
+        item(m, 3, t.words, self.opt.wpm);
+        item(m, 4, t.color, self.opt.colors);
+        item(m, 5, t.reset, false);
+        item(m, 6, t.autorun, autorun(false)?);
+        let languages = CreatePopupMenu();
+        item(languages, 500, t.automatic, self.opt.language.is_none());
+        for (i, &(code, name)) in i18n::LANGUAGES.iter().enumerate() {
+            item(languages, 501 + i, name, self.opt.language == Some(code));
+        }
+        AppendMenuW(m, MF_POPUP, languages as usize, wide(t.language).as_ptr());
+        item(m, 7, t.clear, false);
+        item(m, 8, t.exit, false);
         match popup(h, m) {
             1 => self.show_board(),
             2 => self.opt.paused = !self.opt.paused,
@@ -240,7 +240,7 @@ impl App {
                 autorun(true)?;
             }
             7 => {
-                if dialog("Удалить статистику за все дни?", true) {
+                if dialog(t.confirm, true) {
                     self.db.clear(&mut self.meter)?
                 }
             }
@@ -250,15 +250,30 @@ impl App {
                 self.opt.interval = 0;
             }
             id @ 100..=400 => self.opt.interval = (id - 100) as u64,
+            500 => self.set_language(None),
+            id @ 501..=507 => self.set_language(Some(i18n::LANGUAGES[id - 501].0)),
             _ => return Ok(()),
         }
         self.apply()
     }
+    unsafe fn set_language(&mut self, language: Option<Language>) {
+        self.opt.language = language;
+        i18n::select(language);
+        if !self.dashboard.is_null() {
+            SetWindowTextW(
+                self.dashboard,
+                wide(&format!("TypeTempo · {}", ui().title)).as_ptr(),
+            );
+            InvalidateRect(self.dashboard, null(), 0);
+        }
+    }
+
     fn page(&mut self, delta: i32) {
         let max = self.series().len().saturating_sub(7);
         self.offset = self.offset.saturating_add_signed(delta as isize).min(max);
     }
     unsafe fn click(&mut self, x: i32, y: i32) -> Result<(), String> {
+        let x = i18n::board_x(x, 1);
         match (x, y) {
             (224..=319, 20..=56) => self.opt.line_chart = false,
             (322..=408, 20..=56) => self.opt.line_chart = true,
@@ -275,7 +290,7 @@ impl App {
             (435..=832, 338..=374) => {
                 let language = x < 645;
                 let m = CreatePopupMenu();
-                let choices = if language { LANG } else { PERIOD };
+                let choices = if language { ui().layouts } else { ui().periods };
                 for (i, label) in choices.iter().enumerate() {
                     item(
                         m,
@@ -415,7 +430,13 @@ mod tests {
     use super::*;
     #[test]
     fn preferences() {
+        let legacy: Options =
+            serde_json::from_str(r#"{"mode":2,"pos":[20,50],"wpm":true}"#).unwrap();
+        assert!(legacy.language.is_none());
+        assert_eq!(legacy.pos, Some((20, 50)));
+        assert!(legacy.wpm);
         let mut o = Options::default();
+        o.language = Some(Language::Fr);
         assert_eq!(o.delay(), 60);
         o.mode = 2;
         assert_eq!(o.delay(), 300);
@@ -424,6 +445,7 @@ mod tests {
         o.paused = true;
         let restored: Options = serde_json::from_slice(&serde_json::to_vec(&o).unwrap()).unwrap();
         assert_eq!(restored.delay(), 10);
+        assert_eq!(restored.language, Some(Language::Fr));
         assert!(restored.line_chart && restored.paused);
     }
 
@@ -475,6 +497,7 @@ mod tests {
                 drag: None,
                 moved: false,
             };
+            a.set_language(Some(Language::En));
             assert!(!a.expanded);
             a.click(350, 35).unwrap();
             a.click(70, 355).unwrap();
@@ -493,6 +516,24 @@ mod tests {
             a.lang = 0;
             assert_eq!(a.series()[0].1.printed, 1);
             assert_eq!(a.csv().lines().count(), 31);
+            for (lang, _) in i18n::LANGUAGES {
+                a.set_language(Some(lang));
+                assert_eq!(i18n::current(), lang);
+                let csv = a.csv();
+                assert!(csv.starts_with(&format!("\u{feff}{};", ui().date)));
+                assert_eq!(csv.lines().next().unwrap().split(';').count(), 7);
+                assert_eq!(a.lang, 0); // keyboard layout filter remains Russian
+                let x = i18n::board_x(70, 1);
+                a.click(x, 355).unwrap();
+                assert!(a.expanded);
+                a.click(x, 355).unwrap();
+                assert!(!a.expanded);
+                let saved: Options =
+                    serde_json::from_slice(&fs::read(dir.join("settings.json")).unwrap()).unwrap();
+                assert_eq!(saved.language, Some(lang));
+            }
+            a.set_language(None);
+            assert_eq!(i18n::current(), Language::system());
             assert_eq!(IsWindowVisible(h), 0);
             DestroyWindow(h);
         }

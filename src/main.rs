@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 mod desktop;
+mod i18n;
+use i18n::{ui, Language};
 mod meter;
 mod paint;
 mod store;
@@ -20,23 +22,27 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, Input::*, Shell::*, WindowsAndMessaging::*},
 };
 
-const LANG: [&str; 4] = ["Русская", "Английская", "Другие", "Все раскладки"];
-const PERIOD: [&str; 4] = ["7 дней", "30 дней", "90 дней", "Всё время"];
 const CALLBACK: u32 = WM_APP + 1;
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 fn dialog(text: &str, ask: bool) -> bool {
     unsafe {
+        let flags = if ask {
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION
+        } else {
+            MB_OK | MB_ICONINFORMATION
+        };
+        let flags = if i18n::rtl() {
+            flags | MB_RTLREADING | MB_RIGHT
+        } else {
+            flags
+        };
         MessageBoxW(
             null_mut(),
             wide(text).as_ptr(),
             wide("TypeTempo").as_ptr(),
-            if ask {
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION
-            } else {
-                MB_OK | MB_ICONINFORMATION
-            },
+            flags,
         ) == IDYES
     }
 }
@@ -58,6 +64,7 @@ fn today() -> i32 {
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
 struct Options {
+    language: Option<Language>,
     mode: usize,
     interval: u64,
     paused: bool,
@@ -69,6 +76,7 @@ struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            language: None,
             mode: 1,
             interval: 0,
             paused: false,
@@ -131,7 +139,7 @@ impl App {
         if self.opt.wpm {
             "WPM"
         } else {
-            "зн/мин"
+            ui().cpm
         }
     }
     fn series(&self) -> Vec<(i32, Total)> {
@@ -229,14 +237,16 @@ impl App {
         data.uCallbackMessage = CALLBACK;
         data.hIcon = self.icon;
         let tip = if self.opt.paused {
-            "TypeTempo · Пауза".into()
+            format!("TypeTempo · {}", ui().paused)
         } else {
             let t = self.meter.day(self.day, 3);
             format!(
-                "TypeTempo · За день {} {} · {} зн.",
+                "TypeTempo · {} {} {} · {} {}",
+                ui().today,
                 t.speed(self.opt.wpm),
                 self.unit(),
-                t.printed
+                t.printed,
+                ui().characters
             )
         };
         for (c, v) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
@@ -339,7 +349,7 @@ unsafe fn launch(run: Run) -> Result<(), String> {
     let dir = if run == Run::Normal {
         let lock = CreateMutexW(null(), 0, wide("Local\\TypeTempo.Native").as_ptr());
         if lock.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
-            return Err("TypeTempo уже запущен".into());
+            return Err(ui().running.into());
         }
         PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?)
             .join("TypeTempo-Rust")
@@ -349,19 +359,12 @@ unsafe fn launch(run: Run) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let settings = dir.join("settings.json");
     let first = !settings.exists();
-    if run == Run::Normal
-        && first
-        && !dialog(
-            concat!(
-                "Считать скорость печати во всех приложениях?\n",
-                "Будут сохранены только дневные суммы по раскладкам. Текст не сохраняется. ",
-                "Игры и поля паролей тоже могут влиять на суммы.\n\n",
-                "Левый щелчок — журнал, правый — пауза и выход. Автозапуск выключен."
-            ),
-            true,
-        )
-    {
-        return Ok(());
+    if run == Run::Normal && first {
+        let t = ui();
+        let welcome = format!("{}\n{}\n\n{}", t.question, t.privacy, t.instructions);
+        if !dialog(&welcome, true) {
+            return Ok(());
+        }
     }
     let opt = if run != Run::Normal {
         if settings.exists() || dir.join("daily.db").exists() {
@@ -375,9 +378,10 @@ unsafe fn launch(run: Run) -> Result<(), String> {
     } else if first {
         Options::default()
     } else {
-        serde_json::from_slice(&fs::read(settings).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?
+        serde_json::from_slice(&fs::read(settings).map_err(|_| ui().settings_error.to_owned())?)
+            .map_err(|_| ui().settings_error.to_owned())?
     };
+    i18n::select(opt.language);
     let mut meter = Meter::default();
     let db = store::Db::open(&dir.join("daily.db"), &mut meter)?;
     let module = GetModuleHandleW(null());
@@ -402,7 +406,7 @@ unsafe fn launch(run: Run) -> Result<(), String> {
         ..zeroed()
     };
     if RegisterClassW(&classdef) == 0 {
-        return Err("RegisterClass".into());
+        return Err(ui().startup_error.into());
     }
     let widget = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
@@ -419,7 +423,7 @@ unsafe fn launch(run: Run) -> Result<(), String> {
         null(),
     );
     if widget.is_null() || icon.is_null() {
-        return Err("Widget or icon".into());
+        return Err(ui().startup_error.into());
     }
     let mut a = App {
         dir,
@@ -448,16 +452,21 @@ unsafe fn launch(run: Run) -> Result<(), String> {
         moved: false,
     };
     if !a.notify(NIM_ADD) {
-        return Err("Значок трея недоступен".into());
+        return Err(ui().unavailable.into());
     }
     a.apply()?;
     if SetTimer(widget, 1, if run == Run::Normal { 1000 } else { 50 }, None) == 0 {
-        return Err("SetTimer".into());
+        return Err(ui().startup_error.into());
     }
     if run == Run::Normal && first {
         a.show_board();
     }
     if run == Run::Preview {
+        if let Some(code) = std::env::args().nth(2) {
+            let lang: Language = serde_json::from_value(serde_json::Value::String(code))
+                .map_err(|_| "Invalid preview language")?;
+            i18n::select(Some(lang));
+        }
         a.preview()?;
         PostQuitMessage(0);
     }

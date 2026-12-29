@@ -85,6 +85,20 @@
       "ref": "Cargo.toml | src/main.rs | README.md | rust-summary",
       "title": "Rust выбран единственной реализацией в main",
       "visibility": "project"
+    },
+    {
+      "date": "2026-12-29",
+      "fact": "GetUserDefaultUILanguage даёт язык интерфейса пользователя. По основной части LANGID можно выбрать общий перевод для регионов. Для арабского чтение справа налево требует также согласовать координаты кнопок с обработкой щелчка.",
+      "id": "ui-language",
+      "kind": "finding",
+      "limits": "Для китайского есть только упрощённое письмо. Стандартные диалоги Windows сохраняют системный язык.",
+      "meaning": "Автовыбор при запуске не зависит от раскладки ввода. Для неподдерживаемых языков используется английский. В арабском интерфейсе кнопки и таблица отражены, шкала времени сохраняет порядок дат.",
+      "method": "localization",
+      "next": "При добавлении перевода сверить обе диаграммы, таблицу, область щелчка и экспорт CSV.",
+      "outcome": "decision",
+      "ref": "src/i18n.rs | https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserdefaultuilanguage | https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-drawtextw",
+      "title": "Язык интерфейса Windows и направление текста",
+      "visibility": "project"
     }
   ]
 }

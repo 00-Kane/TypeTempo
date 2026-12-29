@@ -10,9 +10,20 @@ const MINT: u32 = 0xade159;
 // Paint to one memory surface before presenting. GDI coordinates are in 96-DPI units.
 struct Canvas {
     dc: HDC,
+    dashboard: bool,
 }
 impl Canvas {
+    // Mirror interactive controls and table columns, keeping the time axis
+    // chronological. The widget and its two columns have their own layout.
+    fn left(&self, x: i32, y: i32, width: i32) -> i32 {
+        if self.dashboard && !(155..330).contains(&y) {
+            i18n::board_x(x, width)
+        } else {
+            x
+        }
+    }
     unsafe fn rect(&self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        let x = self.left(x, y, w);
         let b = CreateSolidBrush(color);
         FillRect(
             self.dc,
@@ -37,23 +48,51 @@ impl Canvas {
         color: u32,
         bold: bool,
     ) {
-        let font = CreateFontW(
-            -size,
-            0,
-            0,
-            0,
-            if bold { 650 } else { 400 },
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            5,
-            0,
-            wide("Segoe UI").as_ptr(),
-        );
-        let old = SelectObject(self.dc, font);
+        let x = self.left(x, y, w);
+        let arabic = i18n::rtl() && s.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c));
+        let face = wide(if i18n::current() == Language::Zh {
+            "Microsoft YaHei UI"
+        } else {
+            "Segoe UI"
+        });
+        let content = wide(s);
+        let mut font_size = size;
+        let (font, old) = loop {
+            let font = CreateFontW(
+                -font_size,
+                0,
+                0,
+                0,
+                if bold { 650 } else { 400 },
+                0,
+                0,
+                0,
+                if arabic {
+                    ARABIC_CHARSET as u32
+                } else {
+                    DEFAULT_CHARSET as u32
+                },
+                0,
+                0,
+                5,
+                0,
+                face.as_ptr(),
+            );
+            let old = SelectObject(self.dc, font);
+            let mut measured = SIZE::default();
+            GetTextExtentPoint32W(
+                self.dc,
+                content.as_ptr(),
+                (content.len() - 1) as i32,
+                &mut measured,
+            );
+            if measured.cx <= w - 4 || font_size <= 10 {
+                break (font, old);
+            }
+            SelectObject(self.dc, old);
+            DeleteObject(font);
+            font_size -= 1;
+        };
         SetTextColor(self.dc, color);
         let mut r = RECT {
             left: x,
@@ -63,10 +102,14 @@ impl Canvas {
         };
         DrawTextW(
             self.dc,
-            wide(s).as_ptr(),
+            content.as_ptr(),
             -1,
             &mut r,
-            DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX,
+            DT_SINGLELINE
+                | DT_CENTER
+                | DT_VCENTER
+                | DT_NOPREFIX
+                | if arabic { DT_RTLREADING } else { 0 },
         );
         SelectObject(self.dc, old);
         DeleteObject(font);
@@ -103,7 +146,7 @@ impl Canvas {
         }
         if o.mode != 3 {
             if o.paused {
-                self.text(26, 0, 78, 32, "Пауза", 16, WHITE, true)
+                self.text(26, 0, 78, 32, ui().paused, 16, WHITE, true)
             } else {
                 self.text(
                     25,
@@ -121,29 +164,20 @@ impl Canvas {
     }
     unsafe fn dashboard(&self, a: &App) {
         let o = &a.opt;
+        let t = ui();
         self.rect(0, 0, 856, 680, CLOUD);
         self.text(0, 15, 195, 42, "TypeTempo", 27, INK, true);
-        self.button(
-            224,
-            20,
-            96,
-            "Столбцы",
-            if !o.line_chart { INK } else { WHITE },
-        );
-        self.button(322, 20, 86, "Линия", if o.line_chart { INK } else { WHITE });
-        self.button(444, 20, 122, "Экспорт CSV", WHITE);
+        self.button(224, 20, 96, t.bars, if !o.line_chart { INK } else { WHITE });
+        self.button(322, 20, 86, t.line, if o.line_chart { INK } else { WHITE });
+        self.button(444, 20, 122, t.export, WHITE);
         self.button(
             576,
             20,
             120,
-            if o.paused {
-                "Продолжить"
-            } else {
-                "Пауза"
-            },
+            if o.paused { t.resume } else { t.pause },
             GREEN,
         );
-        self.button(706, 20, 126, "Настройки ▾", WHITE);
+        self.button(706, 20, 126, &format!("{} ▾", t.settings), WHITE);
         self.rect(24, 76, 808, 246, WHITE);
         let data = a.series();
         let mut total = Total::default();
@@ -154,10 +188,10 @@ impl Canvas {
         }
         max = (max / 20.).ceil() * 20.;
         for (i, (name, value)) in [
-            (format!("Средняя, {}", a.unit()), total.speed(o.wpm)),
-            ("Всего знаков".into(), total.printed.to_string()),
-            ("Время набора".into(), total.duration()),
-            ("Доля правок".into(), total.corrections()),
+            (format!("{} · {}", t.average, a.unit()), total.speed(o.wpm)),
+            (t.characters.into(), total.printed.to_string()),
+            (t.duration.into(), total.duration()),
+            (t.ratio.into(), i18n::percentage(total.corrections())),
         ]
         .iter()
         .enumerate()
@@ -228,7 +262,7 @@ impl Canvas {
                         280,
                         52,
                         30,
-                        &format!("{:02}.{:02}", date.day(), date.month() as u8),
+                        &i18n::chart_date(date),
                         13,
                         MUTED,
                         false,
@@ -240,25 +274,16 @@ impl Canvas {
             SelectObject(self.dc, old);
             DeleteObject(pen);
         } else {
-            self.text(
-                24,
-                186,
-                808,
-                48,
-                "График появится после 3 секунд активного набора",
-                15,
-                MUTED,
-                false,
-            );
+            self.text(24, 186, 808, 48, t.empty, 15, MUTED, false);
         }
         self.button(
             24,
             338,
             186,
-            if a.expanded {
-                "▾  Скрыть таблицу"
+            &if a.expanded {
+                format!("▾  {}", t.hide)
             } else {
-                "▸  Показать таблицу"
+                format!("{}  {}", if i18n::rtl() { "◂" } else { "▸" }, t.show)
             },
             WHITE,
         );
@@ -267,11 +292,7 @@ impl Canvas {
             338,
             208,
             36,
-            if o.paused {
-                "Подсчёт на паузе"
-            } else {
-                "Подсчёт включён"
-            },
+            if o.paused { t.inactive } else { t.active },
             14,
             GREEN,
             true,
@@ -280,10 +301,16 @@ impl Canvas {
             435,
             338,
             204,
-            &format!("{}   ▾", LANG[a.lang as usize]),
+            &format!("{}   ▾", t.layouts[a.lang as usize]),
             WHITE,
         );
-        self.button(651, 338, 181, &format!("{}   ▾", PERIOD[a.period]), WHITE);
+        self.button(
+            651,
+            338,
+            181,
+            &format!("{}   ▾", t.periods[a.period]),
+            WHITE,
+        );
         if a.expanded {
             self.rect(24, 388, 808, 236, WHITE);
             self.rect(24, 388, 808, 34, INK);
@@ -295,14 +322,10 @@ impl Canvas {
                 (562, 120),
                 (682, 150),
             ];
-            for ((x, w), label) in cols.into_iter().zip([
-                "Дата",
-                a.unit(),
-                "Знаков",
-                "Время набора",
-                "Правок",
-                "Доля правок",
-            ]) {
+            for ((x, w), label) in
+                cols.into_iter()
+                    .zip([t.date, a.unit(), t.characters, t.duration, t.edits, t.ratio])
+            {
                 self.text(x, 388, w, 34, label, 14, WHITE, false)
             }
             for (i, (day, t)) in data.iter().skip(a.offset).take(7).enumerate() {
@@ -314,23 +337,14 @@ impl Canvas {
                     t.printed.to_string(),
                     t.duration(),
                     t.edits.to_string(),
-                    t.corrections(),
+                    i18n::percentage(t.corrections()),
                 ]) {
                     self.text(x, y, w, 28, &label, 14, INK, false);
                 }
             }
-            self.text(
-                24,
-                634,
-                620,
-                32,
-                "Правки — Backspace и Delete. Паузы дольше 3 с исключены.",
-                13,
-                MUTED,
-                false,
-            );
-            self.button(670, 630, 74, "Назад", WHITE);
-            self.button(754, 630, 78, "Далее", WHITE);
+            self.text(24, 634, 620, 32, t.note, 13, MUTED, false);
+            self.button(670, 630, 74, t.prev, WHITE);
+            self.button(754, 630, 78, t.next, WHITE);
         }
     }
 }
@@ -351,7 +365,10 @@ pub unsafe fn render(a: &App, dash: bool, out: HDC) {
     SetMapMode(dc, MM_ANISOTROPIC);
     SetWindowExtEx(dc, 96, 96, null_mut());
     SetViewportExtEx(dc, a.dpi, a.dpi, null_mut());
-    let c = Canvas { dc };
+    let c = Canvas {
+        dc,
+        dashboard: dash,
+    };
     if dash {
         c.dashboard(a)
     } else {

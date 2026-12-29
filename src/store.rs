@@ -1,3 +1,4 @@
+use crate::i18n::ui;
 use crate::meter::{Meter, Total};
 use std::{
     ffi::{c_char, c_void, CString},
@@ -29,7 +30,7 @@ impl Db {
         let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
         let mut db = Self(ptr::null_mut());
         if unsafe { sqlite3_open16(wide.as_ptr(), &mut db.0) } != 0 {
-            return Err("Не удалось открыть журнал".into());
+            return Err(ui().open_error.into());
         }
         db.run("CREATE TABLE IF NOT EXISTS daily(day INTEGER NOT NULL,lang INTEGER NOT NULL,printed INTEGER NOT NULL,edits INTEGER NOT NULL,timed INTEGER NOT NULL,millis INTEGER NOT NULL,PRIMARY KEY(day,lang)) WITHOUT ROWID")?;
         unsafe {
@@ -42,7 +43,7 @@ impl Db {
                 ptr::null_mut(),
             ) != 0
             {
-                return Err("Неверная схема журнала".into());
+                return Err(ui().schema_error.into());
             }
             let mut code = sqlite3_step(stmt);
             while code == 100 {
@@ -62,7 +63,7 @@ impl Db {
             }
             sqlite3_finalize(stmt);
             if code != 101 {
-                return Err("Не удалось прочесть журнал".into());
+                return Err(ui().read_error.into());
             }
         }
         Ok(db)
@@ -73,7 +74,7 @@ impl Db {
         if unsafe { sqlite3_exec(self.0, sql.as_ptr(), null, null, null) } == 0 {
             Ok(())
         } else {
-            Err("Ошибка записи SQLite".into())
+            Err(ui().write_error.into())
         }
     }
     pub fn clear(&self, m: &mut Meter) -> Result<(), String> {
