@@ -54,8 +54,21 @@ const WINDOWS: [u64; 2] = [10, 60];
 
 #[derive(Default)]
 pub struct Reading {
-    pub total: Total,
+    cpm: Option<u32>,
     pub active: bool,
+}
+impl Reading {
+    pub fn speed(&self, wpm: bool) -> String {
+        match self.cpm {
+            Some(cpm) if wpm => ((u64::from(cpm) + 2) / 5).to_string(),
+            Some(cpm) => cpm.to_string(),
+            None => "—".into(),
+        }
+    }
+}
+
+fn rounded_cpm(total: Total) -> Option<u32> {
+    total.rate(false).map(|rate| rate.round_ties_even() as u32)
 }
 
 #[derive(Default)]
@@ -65,7 +78,7 @@ pub struct Meter {
     seconds: BTreeMap<u64, Total>,
     prev: Option<(Key, u64)>,
     // Display only. Never feed a held reading back into time or daily totals.
-    last_valid: [Total; WINDOWS.len()],
+    pub(crate) last_valid: [Option<u32>; WINDOWS.len()],
 }
 impl Meter {
     pub fn reset(&mut self) {
@@ -100,12 +113,17 @@ impl Meter {
         {
             self.seconds.pop_first();
         }
+        // A lone key after a break or a correction must not replace a valid
+        // reading with the shrinking tail of an earlier typing session.
+        if add.timed == 0 {
+            return;
+        }
         // Sample at the last keystroke, so time alone cannot change the rate.
         // A display interval may be longer than the measurement window.
         for (i, len) in WINDOWS.into_iter().enumerate() {
             let sample = self.recent(now, len);
-            if sample.timed > 0 && sample.rate(false).is_some() {
-                self.last_valid[i] = sample;
+            if let Some(cpm) = rounded_cpm(sample).filter(|&rate| rate > 0) {
+                self.last_valid[i] = Some(cpm);
             }
         }
     }
@@ -113,13 +131,13 @@ impl Meter {
     pub fn reading(&self, mode: usize, now: u64, day: i32) -> Reading {
         if let Some(&len) = WINDOWS.get(mode) {
             Reading {
-                total: self.last_valid[mode],
+                cpm: self.last_valid[mode],
                 active: self.recent(now, len).printed > 0,
             }
         } else {
             let total = self.day(day, 3);
             Reading {
-                total,
+                cpm: rounded_cpm(total),
                 active: total.printed > 0,
             }
         }
@@ -211,20 +229,20 @@ mod tests {
         }
         let day = m.day(1, 3);
         for mode in 0..=1 {
-            assert_eq!(m.reading(mode, 4000, 1).total.speed(false), "300");
+            assert_eq!(m.reading(mode, 4000, 1).speed(false), "300");
             let idle = m.reading(mode, 300_000, 1);
             assert!(!idle.active);
-            assert_eq!(idle.total.speed(false), "300");
-            assert_eq!(idle.total.speed(true), "60");
+            assert_eq!(idle.speed(false), "300");
+            assert_eq!(idle.speed(true), "60");
         }
         assert_eq!(day, m.day(1, 3));
         m.record((1, 0), 301_000, false);
-        assert_eq!(m.reading(1, 301_000, 1).total.speed(false), "300");
+        assert_eq!(m.reading(1, 301_000, 1).speed(false), "300");
         for i in 1..=10 {
             m.record((1, 0), 301_000 + i * 300, false);
         }
         for mode in 0..=1 {
-            assert_eq!(m.reading(mode, 304_000, 1).total.speed(false), "200");
+            assert_eq!(m.reading(mode, 304_000, 1).speed(false), "200");
         }
         assert_eq!(m.day(1, 3).ms, 7000);
     }
@@ -232,7 +250,7 @@ mod tests {
     #[test]
     fn widget_keeps_separate_windows_without_reusing_yesterdays_daily_average() {
         let mut m = Meter::default();
-        assert_eq!(m.reading(1, 0, 1).total.speed(false), "—");
+        assert_eq!(m.reading(1, 0, 1).speed(false), "—");
         for i in 0..=20 {
             m.record((1, 0), i * 200, false);
         }
@@ -240,11 +258,38 @@ mod tests {
             m.record((1, 0), 20_000 + i * 300, false);
         }
         // Neither window was drawn before the first long idle period.
-        assert_eq!(m.reading(0, 120_000, 1).total.speed(false), "200");
-        assert_eq!(m.reading(1, 120_000, 1).total.speed(false), "257");
+        assert_eq!(m.reading(0, 120_000, 1).speed(false), "200");
+        assert_eq!(m.reading(1, 120_000, 1).speed(false), "257");
         m.reset();
-        assert_eq!(m.reading(1, 121_000, 2).total.speed(false), "257");
-        assert_eq!(m.reading(2, 121_000, 2).total.speed(false), "—");
+        assert_eq!(m.reading(1, 121_000, 2).speed(false), "257");
+        assert_eq!(m.reading(2, 121_000, 2).speed(false), "—");
+    }
+
+    #[test]
+    fn lone_key_and_edits_after_a_break_do_not_resample_the_previous_burst() {
+        let mut m = Meter::default();
+        for i in 0..=15 {
+            m.record((1, 0), i * 200, false);
+        }
+        for i in 1..=10 {
+            m.record((1, 0), 3000 + i * 300, false);
+        }
+        let before = m.last_valid;
+        assert_eq!(before, [Some(250), Some(250)]);
+        // Part of the old burst has left the window at each of these points.
+        for t in [12_000, 62_000] {
+            m.record((1, 0), t, false);
+            m.record((1, 0), t + 500, true);
+            assert_eq!(m.last_valid, before);
+        }
+        let day = m.day(1, 3);
+        for mode in 0..=1 {
+            let idle = m.reading(mode, 86_400_000, 2);
+            assert!(!idle.active);
+            assert_eq!(idle.speed(false), "250");
+        }
+        assert_eq!(m.day(1, 3), day);
+        assert_eq!(m.day(2, 3), Total::default());
     }
 
     #[test]

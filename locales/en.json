@@ -3,7 +3,7 @@
   "automatic": "Use Windows language",
   "title": "Typing history",
   "question": "Measure typing speed in all apps?",
-  "privacy": "Only daily totals by keyboard layout are saved. Typed text is never stored. Keystrokes in games and password fields can affect the totals.",
+  "privacy": "The app saves daily totals by keyboard layout and the last 10-second and 60-second widget readings. Typed text is never stored. Keystrokes in games and password fields can affect the totals.",
   "instructions": "Left-click to open the history. Right-click for the menu to pause or exit. Launch at sign-in is off by default.",
   "running": "TypeTempo is already running.",
   "unavailable": "The tray icon is unavailable.",

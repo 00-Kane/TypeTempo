@@ -3,7 +3,7 @@
   "automatic": "Utiliser la langue de Windows",
   "title": "Historique de frappe",
   "question": "Mesurer la vitesse de frappe dans toutes les applications ?",
-  "privacy": "Seuls les totaux quotidiens par disposition de clavier sont enregistrés. Le texte saisi n’est jamais stocké. Les frappes dans les jeux et les champs de mot de passe peuvent affecter les totaux.",
+  "privacy": "L’application enregistre les totaux quotidiens par disposition de clavier et la dernière vitesse pour les modes de 10 et 60 secondes. Le texte saisi n’est jamais stocké. Les frappes dans les jeux et les champs de mot de passe peuvent affecter les totaux.",
   "instructions": "Un clic gauche ouvre l’historique. Un clic droit ouvre le menu pour mettre en pause ou quitter. Le démarrage automatique est désactivé par défaut.",
   "running": "TypeTempo est déjà en cours d’exécution.",
   "unavailable": "L’icône de la zone de notification est indisponible.",

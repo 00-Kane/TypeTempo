@@ -3,7 +3,7 @@
   "automatic": "Usar idioma de Windows",
   "title": "Historial de escritura",
   "question": "¿Medir la velocidad de escritura en todas las apps?",
-  "privacy": "Solo se guardan totales diarios por distribución de teclado. Nunca se almacena el texto escrito. Las pulsaciones en juegos y campos de contraseña pueden afectar los totales.",
+  "privacy": "La aplicación guarda los totales diarios por distribución de teclado y la última velocidad de los modos de 10 y 60 segundos. Nunca se almacena el texto escrito. Las pulsaciones en juegos y campos de contraseña pueden afectar los totales.",
   "instructions": "Haz clic izquierdo para abrir el historial y clic derecho para ver el menú de pausa y salida. El inicio automático está desactivado.",
   "running": "TypeTempo ya está en ejecución.",
   "unavailable": "El icono de la bandeja no está disponible.",

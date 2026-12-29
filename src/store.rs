@@ -1,7 +1,7 @@
 use crate::i18n::ui;
 use crate::meter::{Meter, Total};
 use std::{
-    ffi::{c_char, c_void, CString},
+    ffi::{c_char, c_void, CStr, CString},
     os::windows::ffi::OsStrExt,
     path::Path,
     ptr,
@@ -33,32 +33,47 @@ impl Db {
             return Err(ui().open_error.into());
         }
         db.run("CREATE TABLE IF NOT EXISTS daily(day INTEGER NOT NULL,lang INTEGER NOT NULL,printed INTEGER NOT NULL,edits INTEGER NOT NULL,timed INTEGER NOT NULL,millis INTEGER NOT NULL,PRIMARY KEY(day,lang)) WITHOUT ROWID")?;
+        db.run("CREATE TABLE IF NOT EXISTS widget_rates(id INTEGER PRIMARY KEY CHECK (id=1), live INTEGER NOT NULL, minute INTEGER NOT NULL)")?;
+        db.rows(
+            c"SELECT day,lang,printed,edits,timed,millis FROM daily",
+            |[day, lang, printed, edits, timed, ms]| {
+                if (0..=3652058).contains(&day) && (0..=2).contains(&lang) {
+                    meter.days.insert(
+                        (day as i32, lang as u8),
+                        Total {
+                            printed,
+                            edits,
+                            timed,
+                            ms,
+                        },
+                    );
+                }
+            },
+        )?;
+        // One row, no dates or history. Zero means no sample for this window yet.
+        db.rows(
+            c"SELECT live,minute FROM widget_rates WHERE id=1",
+            |rates: [i64; 2]| {
+                meter.last_valid = rates.map(|v| u32::try_from(v).ok().filter(|&v| v > 0));
+            },
+        )?;
+        Ok(db)
+    }
+    fn rows<const N: usize>(
+        &self,
+        sql: &CStr,
+        mut row: impl FnMut([i64; N]),
+    ) -> Result<(), String> {
         unsafe {
             let mut stmt = ptr::null_mut();
-            if sqlite3_prepare_v2(
-                db.0,
-                c"SELECT day,lang,printed,edits,timed,millis FROM daily".as_ptr(),
-                -1,
-                &mut stmt,
-                ptr::null_mut(),
-            ) != 0
-            {
+            if sqlite3_prepare_v2(self.0, sql.as_ptr(), -1, &mut stmt, ptr::null_mut()) != 0 {
                 return Err(ui().schema_error.into());
             }
             let mut code = sqlite3_step(stmt);
             while code == 100 {
-                let get = |i| sqlite3_column_int64(stmt, i);
-                if (0..=3652058).contains(&get(0)) && (0..=2).contains(&get(1)) {
-                    meter.days.insert(
-                        (get(0) as i32, get(1) as u8),
-                        Total {
-                            printed: get(2),
-                            edits: get(3),
-                            timed: get(4),
-                            ms: get(5),
-                        },
-                    );
-                }
+                row(std::array::from_fn(|i| {
+                    sqlite3_column_int64(stmt, i as i32)
+                }));
                 code = sqlite3_step(stmt);
             }
             sqlite3_finalize(stmt);
@@ -66,7 +81,7 @@ impl Db {
                 return Err(ui().read_error.into());
             }
         }
-        Ok(db)
+        Ok(())
     }
     fn run(&self, sql: &str) -> Result<(), String> {
         let sql = CString::new(sql).unwrap();
@@ -77,8 +92,16 @@ impl Db {
             Err(ui().write_error.into())
         }
     }
+    fn transaction(&self, write: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.run("BEGIN IMMEDIATE")?;
+        let result = write().and_then(|_| self.run("COMMIT"));
+        if result.is_err() {
+            let _ = self.run("ROLLBACK");
+        }
+        result
+    }
     pub fn clear(&self, m: &mut Meter) -> Result<(), String> {
-        self.run("DELETE FROM daily")?;
+        self.transaction(|| self.run("DELETE FROM daily; DELETE FROM widget_rates"))?;
         *m = Meter::default();
         Ok(())
     }
@@ -86,24 +109,21 @@ impl Db {
         if m.dirty.is_empty() {
             return Ok(());
         }
-        self.run("BEGIN IMMEDIATE")?;
-        let result = m
-            .dirty
-            .iter()
-            .try_for_each(|&(d, l)| {
+        self.transaction(|| {
+            for &(d, l) in &m.dirty {
                 let t = m.days[&(d, l)];
                 self.run(&format!(
                     "INSERT OR REPLACE INTO daily VALUES({d},{l},{},{},{},{})",
                     t.printed, t.edits, t.timed, t.ms
-                ))
-            })
-            .and_then(|_| self.run("COMMIT"));
-        if result.is_ok() {
-            m.dirty.clear()
-        } else {
-            let _ = self.run("ROLLBACK");
-        }
-        result
+                ))?;
+            }
+            let [live, minute] = m.last_valid.map(Option::unwrap_or_default);
+            self.run(&format!(
+                "INSERT OR REPLACE INTO widget_rates(id,live,minute) VALUES(1,{live},{minute})"
+            ))
+        })?;
+        m.dirty.clear();
+        Ok(())
     }
 }
 #[test]
@@ -113,14 +133,36 @@ fn restart() {
     let mut m = Meter::default();
     {
         let db = Db::open(&path, &mut m).unwrap();
-        m.record((42, 1), 1000, false);
+        assert_eq!(m.reading(1, 0, 42).speed(false), "—");
+        for i in 0..=20 {
+            m.record((42, 1), i * 200, false);
+        }
+        db.flush(&mut m).unwrap();
+        for i in 0..=10 {
+            m.record((42, 1), 20_000 + i * 300, false);
+        }
         db.flush(&mut m).unwrap();
     }
     {
         let mut b = Meter::default();
         let db = Db::open(&path, &mut b).unwrap();
         assert_eq!(b.days, m.days);
+        assert_eq!(b.reading(0, 0, 43).speed(false), "200");
+        assert_eq!(b.reading(1, 0, 43).speed(false), "257");
+        assert_eq!(b.reading(1, 0, 43).speed(true), "51");
+        assert_eq!(b.reading(2, 0, 43).speed(false), "—");
+        assert!(!b.reading(1, 0, 43).active);
+        b.record((43, 1), 1_000, false);
+        assert_eq!(b.reading(1, 1_000, 43).speed(false), "257");
+        assert_eq!(b.day(43, 3).ms, 0);
         db.clear(&mut b).unwrap();
+        assert_eq!(b.last_valid, [None, None]);
+    }
+    {
+        let mut cleared = Meter::default();
+        let _db = Db::open(&path, &mut cleared).unwrap();
+        assert!(cleared.days.is_empty());
+        assert_eq!(cleared.last_valid, [None, None]);
     }
     std::fs::remove_file(path).unwrap();
 }

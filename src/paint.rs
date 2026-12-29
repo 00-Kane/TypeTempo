@@ -148,16 +148,7 @@ impl Canvas {
             if o.paused {
                 self.text(26, 0, 78, 32, ui().paused, 16, WHITE, true)
             } else {
-                self.text(
-                    25,
-                    0,
-                    43,
-                    32,
-                    &app.current.total.speed(o.wpm),
-                    16,
-                    WHITE,
-                    true,
-                );
+                self.text(25, 0, 43, 32, &app.current.speed(o.wpm), 16, WHITE, true);
                 self.text(67, 0, 45, 32, app.unit(), 11, WHITE, false);
             }
         }

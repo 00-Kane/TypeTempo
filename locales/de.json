@@ -3,7 +3,7 @@
   "automatic": "Windows-Sprache verwenden",
   "title": "Tippverlauf",
   "question": "Tippgeschwindigkeit in allen Apps messen?",
-  "privacy": "Nur Tagessummen je Tastaturlayout werden gespeichert. Getippter Text wird nie gespeichert. Tastendrücke in Spielen und Passwortfeldern können die Summen beeinflussen.",
+  "privacy": "Die App speichert tägliche Summen je Tastaturlayout und die letzte Geschwindigkeit für den 10- und den 60-Sekunden-Modus. Getippter Text wird nie gespeichert. Tastendrücke in Spielen und Passwortfeldern können die Summen beeinflussen.",
   "instructions": "Ein Linksklick öffnet den Verlauf. Ein Rechtsklick öffnet das Menü zum Pausieren oder Beenden. Der Autostart ist standardmäßig aus.",
   "running": "TypeTempo läuft bereits.",
   "unavailable": "Das Symbol im Infobereich ist nicht verfügbar.",
